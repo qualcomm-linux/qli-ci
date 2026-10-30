@@ -190,7 +190,7 @@ No environment secret is required in `Axiom` at this time.
 ## Workflow Files
 
 Workflow files must be present and be duplicates of the corresponding
-files that are in `pkg-workflows/debusine/` in the main branch
+files that are in `pkg-workflows/` in the main branch
 of the qualcomm-linux/qli-ci repository as follows:
 
 ### Default Branch

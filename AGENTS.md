@@ -28,10 +28,12 @@ Primary scope:
     `DEBUSINE_UBUNTU_SUITES` allow-list (currently: `resolute` only)
     additionally run a non-blocking, parallel Debusine evaluation build in the
     `debian-build` job (`continue-on-error`, never gates `test` or
-    `Upload_to_S3`). This is currently Phase 1 only: it creates the Debusine
-    child workspace, archive suite (with Ubuntu components), and imports the
-    source package artifact, but does not yet trigger a `debian_pipeline`
-    binary build for Ubuntu.
+    `Upload_to_S3`). This creates the Debusine child workspace, archive suite
+    (with Ubuntu components), imports the source package artifact, and then
+    runs a full `debian_pipeline` binary build with `vendor: ubuntu` — the
+    same flow as Debian. Debusine has no Ubuntu publish/release target yet,
+    so this evaluation build stays build-only; the real Ubuntu release path
+    remains the local `pkg-builder` → artifactory flow below.
 - Ubuntu release path prepares release state, reuses the build artifacts, gates
   on environment `Ubuntu Production`, then pushes git state and uploads
   artifacts to apt artifactory. Debian release path gates on environment

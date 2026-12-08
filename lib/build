@@ -33,20 +33,18 @@ set -o pipefail
 #   DEBUSINE_TOKEN
 #   DEBUSINE_PARENT_WORKSPACE (optional, defaults to qli-ci)
 #   SUITE
-#   FAMILY (optional, defaults to debian): debian or ubuntu. For ubuntu, this
-#     script only creates the child workspace, the archive suite (with Ubuntu
-#     components), and imports the source package artifact, then exits before
-#     starting debian_pipeline — a Phase 1 evaluation with no binary build
-#     triggered yet.
+#   FAMILY (optional, defaults to debian): debian or ubuntu. Selects the
+#     archive components (Ubuntu: main restricted universe multiverse) and
+#     the debian_pipeline vendor; otherwise the two families run the same
+#     flow.
 #   EXTRA_BUILD_DEP_WORKSPACES (optional, space-separated workspace names to add as extra_repositories)
 #   .dsc file in current directory
 
 # Outputs:
 #   ${GITHUB_OUTPUT:-output}: workspace, workflow_id (written before poll so they
-#     survive a poll failure). For FAMILY=ubuntu, only workspace is written,
-#     since no debian_pipeline workflow is started.
+#     survive a poll failure).
 #   signing-key.asc: the build workspace's archive signing key, written to the
-#     current directory after the build completes. Not written for FAMILY=ubuntu.
+#     current directory after the build completes.
 
 # Resolve sibling helpers through an absolute path captured once, so that a
 # later cd cannot break them.
@@ -177,17 +175,9 @@ artifact_import_output=$(debusine artifact import-debian --yaml *.dsc)
 echo "Artifact import output: $artifact_import_output" >&2
 artifact_id=$(echo "$artifact_import_output"|yq -r .artifact_id)
 
-if [ "$family" = ubuntu ]; then
-    echo "::notice::Phase 1 Debusine evaluation for Ubuntu suite '$SUITE': child workspace '$workspace' created, archive suite created with Ubuntu components, source artifact ${artifact_id}@artifacts imported. No binary build triggered yet (debian_pipeline is Debian-only for now)."
-    : ${GITHUB_OUTPUT:=output}
-    echo "workspace=$workspace" >> "$GITHUB_OUTPUT"
-    echo "::endgroup::"
-    exit 0
-fi
-
 _parameters_yaml=$(mktemp)
 cat > "$_parameters_yaml" <<END
-vendor: debian
+vendor: $family
 sbuild_environment_variant: buildd
 lintian_fail_on_severity: none
 enable_blhc: false

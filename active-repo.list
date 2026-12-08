@@ -24,6 +24,7 @@ pkg-hexagon-dsp-binaries
 pkg-kgsl
 pkg-khronos-opencl-headers
 pkg-libdiag
+pkg-mesa
 pkg-mink-idl-compiler
 pkg-minkipc
 pkg-optee-client

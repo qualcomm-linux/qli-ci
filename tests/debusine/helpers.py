@@ -23,7 +23,10 @@ from tenacity import before_sleep_log, retry, retry_if_result, stop_after_delay,
 
 import debian.deb822
 
+import pytest
+
 from debusine.client.debusine import Debusine
+from debusine.client.exceptions import ClientForbiddenError, DebusineError
 
 _log = logging.getLogger(__name__)
 
@@ -238,3 +241,66 @@ def verify_inrelease_signature(inrelease_bytes: bytes, signing_key_asc: str) -> 
         assert result.returncode == 0, (
             f"gpgv signature verification failed:\n{result.stderr.decode()}"
         )
+
+
+# Substrings that identify a Debusine authorization denial in the error message.
+# Matched case-insensitively, and deliberately specific so that the generic
+# "Cannot create workflow" validation failure — which carries the same
+# status_code=None — is NOT mistaken for a denial.
+#
+# Debusine surfaces an authorization failure in one of two shapes:
+#   * Action-stage: a permission check on the resource raises
+#     "<user> cannot <action> in <resource>"
+#     (debusine/db/models/workspaces.py, scopes.py). This happens when the
+#     principal can see the workspace but lacks rights for the operation.
+#   * Resolution-stage: a principal that holds no role on a workspace cannot
+#     see it, so resolving it by name returns "workspace not found" / "not found
+#     in scope" rather than a forbidden error — Debusine does not reveal the
+#     existence of workspaces a principal cannot access. For a workspace known
+#     to exist (e.g. qli-ci), this not-found IS the denial.
+_PERMISSION_DENIED_PHRASES = (
+    "cannot create work requests",
+    "cannot create a child workspace",
+    "cannot create collections",
+    "cannot create artifacts",
+    "cannot create assets",
+    "cannot manage",
+    "cannot display",
+    "cannot access workspace",
+    "not permitted",
+    "not allowed",
+    "permission denied",
+    "workspace not found",
+    "not found in scope",
+)
+
+
+def assert_permission_denied(fn):
+    """
+    Assert that calling fn() is rejected by Debusine as an authorization failure.
+
+    The client maps an HTTP 403 to ClientForbiddenError. A problem+json
+    authorization error instead arrives as a DebusineError, but the client only
+    populates DebusineError.status_code when the problem body carries a
+    status_code key — Debusine's permission-framework denials do not, so they
+    reach us as a DebusineError with status_code=None and a message like
+    "<user> cannot create work requests in <workspace>"
+    (see debusine_http_client._debusine_problem and
+    debusine/db/models/workspaces.py). Accept a denial when it is a
+    ClientForbiddenError, a DebusineError with a 401/403 status_code, or a
+    DebusineError whose message matches a permission-denial phrase — but reject
+    an incidental error (e.g. a validation or lookup failure) so the test still
+    proves it exercised authorization.
+    """
+    with pytest.raises((ClientForbiddenError, DebusineError)) as exc_info:
+        fn()
+    err = exc_info.value
+    if isinstance(err, ClientForbiddenError):
+        return
+    if err.status_code in (401, 403):
+        return
+    message = str(err).lower()
+    assert any(phrase in message for phrase in _PERMISSION_DENIED_PHRASES), (
+        f"Expected a permission denial, got a non-authorization "
+        f"{type(err).__name__} (status_code={err.status_code!r}): {err}"
+    )

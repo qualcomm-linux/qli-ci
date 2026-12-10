@@ -33,14 +33,18 @@ set -o pipefail
 #   DEBUSINE_TOKEN
 #   DEBUSINE_PARENT_WORKSPACE (optional, defaults to qli-ci)
 #   SUITE
+#   FAMILY (optional, defaults to debian): debian or ubuntu. Selects the
+#     archive components (Ubuntu: main restricted universe multiverse) and
+#     the debian_pipeline vendor; otherwise the two families run the same
+#     flow.
 #   EXTRA_BUILD_DEP_WORKSPACES (optional, space-separated workspace names to add as extra_repositories)
 #   .dsc file in current directory
 
 # Outputs:
 #   ${GITHUB_OUTPUT:-output}: workspace, workflow_id (written before poll so they
-#     survive a poll failure)
+#     survive a poll failure).
 #   signing-key.asc: the build workspace's archive signing key, written to the
-#     current directory after the build completes
+#     current directory after the build completes.
 
 # Resolve sibling helpers through an absolute path captured once, so that a
 # later cd cannot break them.
@@ -124,6 +128,17 @@ END
     rm -rf "$tmp"
 }
 
+family=${FAMILY:-debian}
+
+case "$family" in
+    debian) _components=(main contrib non-free non-free-firmware) ;;
+    ubuntu) _components=(main restricted universe multiverse) ;;
+    *)
+        echo "::error::Unknown FAMILY '$family'. Expected 'debian' or 'ubuntu'." >&2
+        exit 1
+        ;;
+esac
+
 parent_workspace=${DEBUSINE_PARENT_WORKSPACE:-qli-ci}
 child_ci_suffix=gh-${GITHUB_REPOSITORY_ID:-0}-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}-${JOB_INDEX:-0}
 workspace="${parent_workspace}-${child_ci_suffix}"
@@ -146,21 +161,23 @@ echo "Workflow start output: $workflow_start_output" >&2
 workflow_id=$(echo "$workflow_start_output"|yq -r .id)
 "$lib_dir"/poll_workflow.py "$workflow_id"
 configure_aptitude_resolver
+_component_args=()
+for _component in "${_components[@]}"; do
+    _component_args+=(--component "$_component")
+done
 debusine archive suite create \
     --architecture all \
     --architecture amd64 \
     --architecture arm64 \
-    --component main \
-    --component contrib \
-    --component non-free \
-    --component non-free-firmware \
+    "${_component_args[@]}" \
     ${SUITE}
 artifact_import_output=$(debusine artifact import-debian --yaml *.dsc)
 echo "Artifact import output: $artifact_import_output" >&2
 artifact_id=$(echo "$artifact_import_output"|yq -r .artifact_id)
+
 _parameters_yaml=$(mktemp)
 cat > "$_parameters_yaml" <<END
-vendor: debian
+vendor: $family
 sbuild_environment_variant: buildd
 lintian_fail_on_severity: none
 enable_blhc: false

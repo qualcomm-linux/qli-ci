@@ -4,6 +4,9 @@ description: |
   build-and-test process.
   Debian suites use the Debusine build service, while Ubuntu codenames and Debian
   suites without a token use the local pkg-builder Docker container flow.
+  Ubuntu suites listed in DEBUSINE_UBUNTU_SUITES (currently: resolute) additionally
+  run a non-blocking, parallel Debusine evaluation build alongside the Docker
+  build; only the Docker build's outcome affects this workflow's result.
 
 on:
   workflow_call:
@@ -102,6 +105,12 @@ permissions:
   contents: read
   packages: read
 
+env:
+  # Space-separated allow-list of Ubuntu suites that additionally run a
+  # non-blocking, parallel Debusine evaluation build alongside the Docker
+  # build. Extend by adding a suite name here; no structural changes needed.
+  DEBUSINE_UBUNTU_SUITES: "resolute"
+
 jobs:
   resolve:
     name: Resolve branch target
@@ -110,6 +119,7 @@ jobs:
       family: ${{ steps.resolve.outputs.family }}
       force_docker_build: ${{ steps.resolve.outputs.force_docker_build }}
       suite: ${{ steps.resolve.outputs.suite }}
+      run_debusine_for_ubuntu: ${{ steps.resolve.outputs.run_debusine_for_ubuntu }}
     steps:
       - name: Checkout qli-ci scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -195,11 +205,25 @@ jobs:
             fi
           fi
 
-          echo "::notice title=Resolved build target::debian-ref='${DEBIAN_REF_INPUT}', source-ref='${source_ref}', family='${family}', suite='${suite}', force-docker-build='${force_docker_build}'"
+          run_debusine_for_ubuntu=false
+          if [[ "$family" == "ubuntu" ]]; then
+            for allowed_suite in $DEBUSINE_UBUNTU_SUITES; do
+              if [[ "$suite" == "$allowed_suite" ]]; then
+                run_debusine_for_ubuntu=true
+                break
+              fi
+            done
+            if [[ "$run_debusine_for_ubuntu" == "true" ]]; then
+              echo "::notice::suite '$suite' is in DEBUSINE_UBUNTU_SUITES — running a non-blocking, parallel Debusine evaluation build alongside the Docker build"
+            fi
+          fi
+
+          echo "::notice title=Resolved build target::debian-ref='${DEBIAN_REF_INPUT}', source-ref='${source_ref}', family='${family}', suite='${suite}', force-docker-build='${force_docker_build}', run-debusine-for-ubuntu='${run_debusine_for_ubuntu}'"
 
           echo "family=$family" >> "$GITHUB_OUTPUT"
           echo "force_docker_build=$force_docker_build" >> "$GITHUB_OUTPUT"
           echo "suite=$suite" >> "$GITHUB_OUTPUT"
+          echo "run_debusine_for_ubuntu=$run_debusine_for_ubuntu" >> "$GITHUB_OUTPUT"
 
   docker-build:
     name: Build (Docker)
@@ -286,7 +310,15 @@ jobs:
 
   debian-build:
     name: Build (Debusine)
-    if: ${{ needs.resolve.outputs.family == 'debian' && needs.resolve.outputs.force_docker_build != 'true' }}
+    if: >-
+      ${{
+        (needs.resolve.outputs.family == 'debian' && needs.resolve.outputs.force_docker_build != 'true') ||
+        needs.resolve.outputs.run_debusine_for_ubuntu == 'true'
+      }}
+    # Ubuntu's Debusine build is a non-blocking, parallel evaluation: the
+    # Docker build (docker-build job) is authoritative for Ubuntu, and this
+    # job must never be able to fail the overall workflow run on its behalf.
+    continue-on-error: ${{ needs.resolve.outputs.family == 'ubuntu' }}
     needs: resolve
     runs-on: ubuntu-latest
     container:
@@ -367,6 +399,7 @@ jobs:
           DEBUSINE_TOKEN: ${{ secrets.DEBUSINE_TOKEN }}
           DEBUSINE_PARENT_WORKSPACE: ${{ inputs.debusine-parent-workspace }}
           SUITE: ${{ needs.resolve.outputs.suite }}
+          FAMILY: ${{ needs.resolve.outputs.family }}
         run: |
           set -euxo pipefail
           qli-ci/lib/build

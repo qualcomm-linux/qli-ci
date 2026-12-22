@@ -27,13 +27,6 @@ set -o pipefail
 # unshare cannot provide isolation-container or isolation-machine, so tests
 # restricted to those are skipped.
 
-# Architecture-independent (Architecture: all) binaries are built on arm64
-# rather than Debusine's default amd64 (arch_all_build_architecture). QLI only
-# targets arm64, and Debusine also runs the autopkgtests of a package that
-# builds only Architecture: all binaries on that architecture: on amd64, tests
-# needing arm64-only packages (such as the QLI kernel headers for DKMS
-# packages) are skipped or cannot install their dependencies.
-
 # Dependencies:
 #   debusine-client, python3-debusine, yq
 
@@ -190,7 +183,6 @@ _parameters_yaml=$(mktemp)
 cat > "$_parameters_yaml" <<END
 vendor: debian
 sbuild_environment_variant: buildd
-arch_all_build_architecture: arm64
 lintian_fail_on_severity: none
 enable_blhc: false
 enable_autopkgtest: true

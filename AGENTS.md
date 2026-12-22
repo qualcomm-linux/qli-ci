@@ -167,10 +167,6 @@ a wrapper:
   in Debusine, but no QA result fails the build. This uses a
   task-configuration override setting the `qa` sub-workflow's `fail_on` to
   `never`.
-- `lib/build` builds `Architecture: all` binaries on arm64
-  (`arch_all_build_architecture: arm64`), so packages that build only
-  `Architecture: all` binaries also run their autopkgtests on arm64, QLI's
-  target architecture.
 
 Design decisions to preserve:
 

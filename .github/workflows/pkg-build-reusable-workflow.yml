@@ -644,6 +644,9 @@ jobs:
       - docker-build
       - test
     runs-on: lecore-prd-u2404-arm64-xlrg-od-ephem
+    permissions:
+      contents: read
+      checks: write
     defaults:
       run:
         shell: bash
@@ -696,8 +699,62 @@ jobs:
           fi
 
       - name: Upload proposed debs to S3
+        id: upload
         uses: qualcomm-linux/upload-private-artifact-action@4940e9327cd7386acdb908b61c714c079b7d754b # aws-v4
         with:
           s3_bucket: qli-prd-lecore-gh-artifacts
           path: s3-proposed
           destination: qualcomm-linux/pkg/proposed/${{ github.run_id }}-${{ github.run_attempt }}/
+
+      - name: Install jq
+        run: |
+          set -euo pipefail
+          sudo apt-get -o DPkg::Lock::Timeout=300 update
+          sudo apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends jq
+
+      - name: Post PR build check run
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
+        run: |
+          set -euo pipefail
+          conclusion="success"
+          if [[ "${UPLOAD_OUTCOME}" != "success" ]]; then
+            conclusion="failure"
+          fi
+          s3_location="qualcomm-linux/pkg/proposed/${{ github.run_id }}-${{ github.run_attempt }}"
+          payload=$(jq -n \
+            --arg head_sha "${COMMIT_SHA}" \
+            --arg conclusion "${conclusion}" \
+            --arg details_url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --arg s3_location "${s3_location}" \
+            '{
+              name: "pkg-pr-build-check-run",
+              head_sha: $head_sha,
+              status: "completed",
+              conclusion: $conclusion,
+              details_url: $details_url,
+              output: {
+                title: "pkg-pr-build-check-run",
+                summary: ("PR build check run " + $conclusion),
+                text: $s3_location
+              }
+            }')
+          response=$(curl -sS -w '\n%{http_code}' \
+            -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${{ github.repository }}/check-runs" \
+            -d "${payload}")
+          http_code=$(tail -n1 <<< "$response")
+          body=$(sed '$d' <<< "$response")
+          if [[ "$http_code" != "201" ]]; then
+            echo "::error::Failed to create check run (HTTP ${http_code}): ${body}"
+            exit 1
+          fi
+          check_run_url=$(echo "$body" | jq -r '.html_url')
+          echo "### PR build check run: ${conclusion}" >> "$GITHUB_STEP_SUMMARY"
+          echo "[${check_run_url}](${check_run_url})" >> "$GITHUB_STEP_SUMMARY"

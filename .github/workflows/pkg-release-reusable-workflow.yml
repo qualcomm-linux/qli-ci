@@ -519,7 +519,7 @@ jobs:
           echo "workflow_url=$WORKFLOW_URL" >> "$GITHUB_OUTPUT"
 
       - name: Upload to apt artifactory
-        uses: qualcomm-linux/apt-artifactory-action/upload@5f61df1277c1c1295148174087b01bfae4092ad9 # main
+        uses: qualcomm-linux/apt-artifactory-action/upload@2fa4140dd41f28cdfde5dfdfe63a7c70a7127926 # main
         with:
           qsc_api_key: ${{ secrets.QSC_API_KEY }}
           server_url: https://qartifactory.pe.jfrog.io

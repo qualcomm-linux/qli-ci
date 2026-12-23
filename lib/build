@@ -27,6 +27,14 @@ set -o pipefail
 # unshare cannot provide isolation-container or isolation-machine, so tests
 # restricted to those are skipped.
 
+# The autopkgtests of a package that builds only Architecture: all binaries
+# run on arm64 (see configure_task_overrides below), while those binaries are
+# still built on Debusine's default amd64 (arch_all_build_architecture), as in
+# Debian. QLI only targets arm64: on amd64, tests needing arm64-only packages
+# (such as the QLI kernel headers for DKMS packages) are skipped or cannot
+# install their dependencies. Packages with architecture-dependent binaries
+# are tested on each architecture they are built for, as before.
+
 # Dependencies:
 #   debusine-client, python3-debusine, yq
 
@@ -89,8 +97,10 @@ apply_extra_repositories_workaround() {
 }
 
 # Override task data for this build: make the sbuild tasks use the aptitude
-# build-dep resolver, and make QA report-only by setting the qa sub-workflow's
-# fail_on to never.
+# build-dep resolver, make QA report-only by setting the qa sub-workflow's
+# fail_on to never, and run the autopkgtests of Architecture: all-only packages
+# on arm64 by setting the autopkgtest sub-workflow's
+# arch_all_build_architecture to arm64.
 #
 # Why task configuration instead of a workflow parameter:
 #   build_dep_resolver cannot be passed as debian_pipeline (or sbuild) workflow
@@ -99,6 +109,13 @@ apply_extra_repositories_workaround() {
 #   ever sets it internally (aspcud for debian:experimental). The field exists
 #   solely on the low-level Sbuild *worker* task. Likewise debian_pipeline sets
 #   the qa workflow's fail_on itself and does not let callers choose it.
+#   debian_pipeline does accept arch_all_build_architecture, but passes it to
+#   both the sbuild and the qa workflows, so it would also move the build of
+#   Architecture: all binaries to arm64. The autopkgtest workflow only uses its
+#   own copy to choose where to test a package with only Architecture: all
+#   binaries, so overriding it there leaves the build on amd64. Debusine
+#   upstream tracks running such tests on all architectures:
+#   https://salsa.debian.org/freexian-team/debusine/-/work_items/1174
 #   Debusine's supported mechanism for overriding task data is a
 #   debusine:task-configuration collection: entries matching
 #   (task_type, task_name, ...) are merged into the task's task_data when it
@@ -108,19 +125,21 @@ apply_extra_repositories_workaround() {
 # Why this is safe and correctly scoped:
 #   The collection is created in the ephemeral child workspace this run just
 #   created and owns (the CI token is its owner). The override therefore applies
-#   only to this build's sbuild task(s) and qa workflow and cannot affect any
-#   other build, branch, or shared workspace. The workspace - and this
+#   only to this build's sbuild task(s), qa workflow and autopkgtest
+#   workflow(s) and cannot affect any other build, branch, or shared
+#   workspace. The workspace - and this
 #   configuration with it - is discarded when the run ends. The child does not
 #   have a task-configuration collection by default (it is not a singleton
 #   category), so we create one.
 #
 # Timing: this runs after the child workspace exists but before the
 # debian_pipeline workflow starts; the overrides are read later, when each sbuild
-# task or the qa workflow becomes pending during orchestration.
+# task or the qa or autopkgtest workflow becomes pending during orchestration.
 #
 # subject/context are intentionally omitted: a bare Worker/sbuild entry matches
-# every sbuild task (and Workflow/qa the qa workflow), and this throwaway
-# workspace only ever builds one package.
+# every sbuild task (and Workflow/qa the qa workflow, Workflow/autopkgtest every
+# autopkgtest workflow), and this throwaway workspace only ever builds one
+# package.
 configure_task_overrides() {
     local tmp
     debusine collection create default@debusine:task-configuration < /dev/null
@@ -139,6 +158,12 @@ task_type: Workflow
 task_name: qa
 override_values:
   fail_on: never
+END
+        cat > autopkgtest-arch-all-arm64.yaml <<END
+task_type: Workflow
+task_name: autopkgtest
+override_values:
+  arch_all_build_architecture: arm64
 END
         debusine task-config push
     )
